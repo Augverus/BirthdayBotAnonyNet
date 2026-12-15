@@ -24,6 +24,7 @@ BTN_ADMIN = '🛠 پنل مدیریت'
 
 BTN_FRIENDS = '👥 تولد عزیزان'
 BTN_DATE_CONVERTER = '🗓 تبدیل تاریخ'
+BTN_TODAY = '📆 تاریخ امروز'
 DATE_CONVERTER_WEBAPP_BUTTON = '🚀 باز کردن مبدل تاریخ'
 
 ORDINARY_EMOJI = re.compile(
@@ -48,7 +49,7 @@ def plain_label(text):
 LEGACY_LABELS = {}
 for label_name in (
     'BTN_REGISTER', 'BTN_EDIT', 'BTN_OFF', 'BTN_ON', 'BTN_UNTIL',
-    'BTN_SINCE', 'BTN_ADMIN', 'BTN_FRIENDS', 'BTN_DATE_CONVERTER',
+    'BTN_SINCE', 'BTN_ADMIN', 'BTN_FRIENDS', 'BTN_DATE_CONVERTER', 'BTN_TODAY',
 ):
     old_label = globals()[label_name]
     globals()[label_name] = plain_label(old_label)
@@ -100,7 +101,7 @@ def home(uid):
     else:
         rows = [[b(BTN_REGISTER, 'success', 'birthday')]]
     rows.append([b(BTN_FRIENDS, 'danger', 'birthday')])
-    rows.append([b(BTN_DATE_CONVERTER, 'primary', 'since')])
+    rows.append([b(BTN_DATE_CONVERTER, 'primary', 'since'), b(BTN_TODAY, 'success', 'since')])
     if uid in store.admins():
         rows.append([b(BTN_ADMIN, 'primary', 'edit')])
     return ReplyKeyboardMarkup(keyboard=rows, resize_keyboard=True, input_field_placeholder='یک گزینه انتخاب کن')

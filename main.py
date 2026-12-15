@@ -305,6 +305,19 @@ async def friends_entry(message: Message, state: FSMContext):
     await message.answer(text, parse_mode='HTML', reply_markup=keyboard)
 
 
+@user_router.message(Command('today'))
+@user_router.message(F.text == ui.BTN_TODAY)
+async def today_handler(message: Message):
+    weekday, (jy, jm, jd), (hy, hm, hd), (gy, gm, gd) = cal.today_dates()
+    text = (
+        f'{ui.emoji("since", "📅")} <b>تاریخ امروز · {weekday}</b>\n\n'
+        f'▪️ <b>شمسی:</b> {jd} {cal.MONTHS[jm - 1]} {jy} · <code>{jy}/{jm:02}/{jd:02}</code>\n'
+        f'▪️ <b>قمری:</b> {hd} {cal.HIJRI_MONTHS[hm - 1]} {hy} · <code>{hy}/{hm:02}/{hd:02}</code>\n'
+        f'▪️ <b>میلادی:</b> {gd} {cal.GREGORIAN_MONTHS[gm - 1]} {gy} · <code>{gy}/{gm:02}/{gd:02}</code>'
+    )
+    await message.answer(text, parse_mode='HTML', reply_markup=ui.home(message.from_user.id))
+
+
 @user_router.message(F.text == ui.BTN_DATE_CONVERTER)
 async def date_converter_entry(message: Message):
     if config.WEBAPP_URL:
@@ -621,6 +634,7 @@ async def help_handler(message: Message):
 🔔 یادآوری تولد خودت و عزیزانت در روز تولد و ۱۰، ۷ و ۳ روز مانده (ساعت {reminder_time}) ارسال می‌شود.
 
 /mybirthday — شمارش معکوس تولد خودت
+/today — تاریخ امروز (شمسی، قمری و میلادی)
 /setbirthday [سال] ماه روز — ثبت تاریخ شمسی با عدد فارسی، عربی یا انگلیسی
 /deletebirthday — حذف تولد خودت
 /friends — دیدن تولدهای عزیزان و روشن/خاموش کردن یادآوری کلی یا هر نفر

@@ -62,6 +62,20 @@ class UserFlowTestCase(AsyncBotTestCase):
         await main.cancel_handler(cancel, self.state)
         self.assertEqual(self.state.data, {})
 
+    async def test_today_button_shows_shamsi_qamari_and_miladi(self):
+        from datetime import datetime
+        from unittest.mock import patch
+
+        with patch.object(cal, 'local_now', return_value=datetime(2026, 12, 15, 12, 0)):
+            msg = self.msg(ui.BTN_TODAY)
+            await main.today_handler(msg)
+        self.assertIn('1405/09/24', msg.last_answer)
+        self.assertIn('1448/07/06', msg.last_answer)
+        self.assertIn('2026/12/15', msg.last_answer)
+        self.assertIn('رجب', msg.last_answer)
+        self.assertIn('دسامبر', msg.last_answer)
+        self.assertIn(ui.BTN_TODAY, [b.text for row in ui.home(7).keyboard for b in row])
+
     async def test_fallback_guides_to_help(self):
         message = self.msg('سلام')
         await main.fallback(message)

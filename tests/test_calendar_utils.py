@@ -83,6 +83,21 @@ class CalendarTestCase(unittest.TestCase):
             7 * 86400,
         )
 
+    def test_gregorian_to_hijri_and_today_dates(self):
+        self.assertEqual(cal.gregorian_to_hijri(date(2026, 12, 15)), (1448, 7, 6))
+        self.assertEqual(cal.gregorian_to_hijri(date(2024, 7, 7)), (1446, 1, 1))
+        self.assertEqual(cal.gregorian_to_hijri(date(2025, 6, 25)), (1446, 12, 29))
+        fallback = cal.gregorian_to_hijri(date(2010, 1, 1))
+        self.assertEqual(len(fallback), 3)
+        self.assertTrue(1 <= fallback[1] <= 12 and 1 <= fallback[2] <= 30)
+
+        with patch.object(cal, 'local_now', return_value=datetime(2026, 12, 15, 12, 0)):
+            weekday, shamsi, hijri, gregorian = cal.today_dates()
+        self.assertEqual(weekday, 'سه‌شنبه')
+        self.assertEqual(shamsi, (1405, 9, 24))
+        self.assertEqual(hijri, (1448, 7, 6))
+        self.assertEqual(gregorian, (2026, 12, 15))
+
 
 if __name__ == '__main__':
     unittest.main()
