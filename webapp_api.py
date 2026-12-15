@@ -1,9 +1,10 @@
 """Small authenticated API used by the Telegram Mini App."""
+from contextlib import suppress
 from datetime import datetime, timezone
 
+import jdatetime
 from aiogram.utils.web_app import safe_parse_webapp_init_data
 from aiohttp import web
-import jdatetime
 
 import calendar_utils as cal
 import config
@@ -194,12 +195,10 @@ async def save_birthday(request):
                       notification=int(notification))
     callback = request.app.get("on_birthday_saved")
     if callback:
-        try:
+        # The birthday is already safely stored; a Telegram notification failure
+        # must not turn a successful save into a retry that consumes the rate limit.
+        with suppress(Exception):
             await callback(telegram_user.id, year, month, day, notification)
-        except Exception:
-            # The birthday is already safely stored; a Telegram notification failure
-            # must not turn a successful save into a retry that consumes the rate limit.
-            pass
     return web.json_response({"birthday": _birthday_record(year, month, day, notification)})
 
 

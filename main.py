@@ -5,6 +5,7 @@ import logging
 from contextlib import suppress
 from html import escape
 
+import jdatetime
 from aiogram import BaseMiddleware, Bot, Dispatcher, F, Router
 from aiogram.exceptions import TelegramAPIError
 from aiogram.filters import Command, CommandStart
@@ -12,7 +13,6 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.storage.memory import SimpleEventIsolation
 from aiogram.types import CallbackQuery, ErrorEvent, Message
-import jdatetime
 
 import admin_panel
 import calendar_utils as cal
@@ -297,7 +297,7 @@ async def mini_app_data_handler(message: Message, bot):
                 or any(type(payload[key]) is not int for key in ('year', 'month', 'day'))):
             raise ValueError
         year, month, day = payload['year'], payload['month'], payload['day']
-        birthday = jdatetime.date(year, month, day)
+        jdatetime.date(year, month, day)
         # A birthday may be later this year; its original Solar Hijri year is saved.
         if year > cal.today().year or not cal.valid_birthday(month, day):
             raise ValueError
@@ -337,8 +337,8 @@ def friends_listing(uid, offset=0):
     page = rows[offset:offset + FRIENDS_PAGE_SIZE]
     digits = str.maketrans('0123456789', '۰۱۲۳۴۵۶۷۸۹')
     lines = [f'{ui.emoji("birthday", "🎂")} <b>تولد عزیزان</b>',
-             f'{ui.emoji("on" if master_notifications else "off", "🔔" if master_notifications else "🔕")} '
-             f'یادآوری کلی: {"روشن" if master_notifications else "خاموش"}']
+             (f'{ui.emoji("on" if master_notifications else "off", "🔔" if master_notifications else "🔕")} '
+              f'یادآوری کلی: {"روشن" if master_notifications else "خاموش"}')]
     buttons = [[master_button]]
     for row in page:
         days_left = cal.remaining(row['month'], row['day'])

@@ -8,7 +8,6 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 
-
 BACKEND = "http://127.0.0.1:8080"
 MAX_REQUEST_BODY_BYTES = 16 * 1024
 HOP_BY_HOP = {
