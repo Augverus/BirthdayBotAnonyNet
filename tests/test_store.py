@@ -148,11 +148,18 @@ class FriendBirthdayTestCase(BotTestCase):
         self.assertFalse(store.friend_reminder_sent(7, '2024-06-01'))
         store.mark_friend_reminder(7, '2024-06-01')
         self.assertTrue(store.friend_reminder_sent(7, '2024-06-01'))
+        store.track_user(user(7), 'k', 'message')
+        fid1 = store.add_friend_birthday(7, 'Sara', 1, 1, True)
+        fid2 = store.add_friend_birthday(7, 'Reza', 1, 1, True)
+        store.mark_friend_items_reminded([fid1], '2024-06-01')
+        store.mark_friend_items_reminded([fid2], '2024-01-01')
         with store.connection() as c:
             c.execute('INSERT INTO bot_reminders VALUES(?,?)', (7, '2024-01-01'))
         store.prune_reminders('2024-06-01')
         with store.connection() as c:
             self.assertEqual(c.execute('SELECT COUNT(*) FROM bot_reminders').fetchone()[0], 0)
+            self.assertEqual(c.execute('SELECT COUNT(*) FROM bot_friend_reminder_items').fetchone()[0], 1)
+        self.assertEqual([r['id'] for r in store.friend_birthdays_to_remind('2024-06-01')], [fid2])
         self.assertTrue(store.friend_reminder_sent(7, '2024-06-01'))
 
     def test_lookup_is_scoped_to_owner(self):

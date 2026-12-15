@@ -39,6 +39,7 @@ class FakeRequest:
         self.headers = headers
         self.method = method
         self.match_info = match_info or {}
+        self.app = {}
         self._payload = payload
 
     async def json(self):
@@ -100,6 +101,26 @@ class MiniAppApiTestCase(AsyncBotTestCase):
         self.assertIsNone(data['birthday'])
 
     # --- own birthday reminder preference (dates are saved by Telegram message) ---
+    async def test_save_birthday_re_enables_notification_after_delete_only(self):
+        store.update_user(7, birth_year=None, month=None, day=None, notification=0)
+        response = await webapp_api.save_birthday(self.request(
+            method='POST',
+            payload={'calendar': 'solar_hijri', 'year': 1375, 'month': 4, 'day': 16},
+        ))
+        self.assertEqual(response.status, 200)
+        self.assertTrue((await payload_of(response))['birthday']['notification'])
+        self.assertEqual(store.user(7)['notification'], 1)
+
+        self.reset_limits()
+        store.update_user(7, notification=0)
+        response = await webapp_api.save_birthday(self.request(
+            method='POST',
+            payload={'calendar': 'solar_hijri', 'year': 1375, 'month': 4, 'day': 17},
+        ))
+        self.assertEqual(response.status, 200)
+        self.assertFalse((await payload_of(response))['birthday']['notification'])
+        self.assertEqual(store.user(7)['notification'], 0)
+
     async def test_set_birthday_notification_only_changes_preference(self):
         response = await webapp_api.set_birthday_notification(self.request(
             method='PATCH', payload={'notification': False}))

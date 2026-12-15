@@ -145,6 +145,27 @@ async def delivery_worker(bot):
                 log.warning('Could not deliver completion report for job %s', job['id'])
 
 
+async def _deliver_reminder(bot, uid, messages, label):
+    """Send reminder messages; return True if sent or permanently undeliverable today."""
+    try:
+        for text in messages:
+            await send_slot(bot)
+            await bot.send_message(uid, text, parse_mode='HTML')
+    except TelegramForbiddenError:
+        store.update_user(uid, blocked=1)
+        return True
+    except TelegramBadRequest as exc:
+        log.warning('Permanent error sending %s to user %s: %s', label, uid, exc)
+        return True
+    except TelegramRetryAfter as exc:
+        await asyncio.sleep(exc.retry_after + 1)
+        return False
+    except TelegramAPIError as exc:
+        log.warning('Could not send %s to user %s: %s', label, uid, exc)
+        return False
+    return True
+
+
 async def reminder_worker(bot):
     last_pruned_day = None
     while True:
@@ -155,10 +176,9 @@ async def reminder_worker(bot):
             last_pruned_day = day_key
         hour, minute = map(int, store.setting('reminder_time', f'{config.REMINDER_HOUR:02}:{config.REMINDER_MINUTE:02}').split(':'))
         if store.setting('reminders_enabled', '0') == '1' and (t.hour, t.minute) >= (hour, minute):
-            # Group all friends whose birthday is due today or in 3, 7, or 10
-            # days so an owner receives at most one friend reminder per day.
+            # Batch all unreminded friends due today or in 3, 7, or 10 days per owner.
             friend_groups = {}
-            for friend in store.friend_birthdays_to_remind():
+            for friend in store.friend_birthdays_to_remind(day_key):
                 try:
                     days = cal.remaining(friend['month'], friend['day'])
                 except (TypeError, ValueError):
@@ -168,8 +188,6 @@ async def reminder_worker(bot):
                     continue
                 friend_groups.setdefault(friend['owner_id'], []).append((friend, days))
             for owner_id, birthdays in friend_groups.items():
-                if store.friend_reminder_sent(owner_id, day_key):
-                    continue
                 lines = []
                 for friend, days in birthdays:
                     name = f'<b>{escape(friend["name"])}</b>'
@@ -178,22 +196,8 @@ async def reminder_worker(bot):
                         lines.append(f'{ui.emoji("birthday", "🎂")} امروز تولد {name} است! ({date})')
                     else:
                         lines.append(f'{ui.emoji("until", "⏳")} {days} روز تا تولد {name} مانده ({date})')
-                try:
-                    for text in _message_chunks(lines):
-                        await send_slot(bot)
-                        await bot.send_message(owner_id, text, parse_mode='HTML')
-                except TelegramForbiddenError:
-                    store.update_user(owner_id, blocked=1)
-                    store.mark_friend_reminder(owner_id, day_key)
-                except TelegramRetryAfter as exc:
-                    await asyncio.sleep(exc.retry_after + 1)
-                    continue
-                except TelegramAPIError as exc:
-                    log.warning('Could not send friends birthday reminders to user %s: %s',
-                                owner_id, exc)
-                    continue
-                else:
-                    store.mark_friend_reminder(owner_id, day_key)
+                if await _deliver_reminder(bot, owner_id, _message_chunks(lines), 'friends birthday reminders'):
+                    store.mark_friend_items_reminded([f['id'] for f, _ in birthdays], day_key)
             for u in store.users_to_remind(day_key):
                 try:
                     days = cal.remaining(u['month'], u['day'])
@@ -207,21 +211,8 @@ async def reminder_worker(bot):
                 else:
                     date = cal.birthday_text(u['month'], u['day'], u.get('birth_year'))
                     text = f'{ui.emoji("until", "⏳")} {days} روز تا تولدت مونده!\n{ui.emoji("birthday", "🎂")} {date}'
-                try:
-                    await send_slot(bot)
-                    await bot.send_message(u['id'], text, parse_mode='HTML')
-                except TelegramForbiddenError:
-                    store.update_user(u['id'], blocked=1)
-                except TelegramRetryAfter as exc:
-                    await asyncio.sleep(exc.retry_after + 1)
-                    continue
-                except TelegramAPIError as exc:
-                    log.warning('Could not send personal birthday reminder to user %s: %s',
-                                u['id'], exc)
-                    continue
-                else:
-                    with store.connection() as c:
-                        c.execute('INSERT OR IGNORE INTO bot_reminders VALUES(?,?)', (u['id'], day_key))
+                if await _deliver_reminder(bot, u['id'], (text,), 'personal birthday reminder'):
+                    store.mark_user_reminded(u['id'], day_key)
         await asyncio.sleep(30)
 
 

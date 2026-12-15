@@ -104,6 +104,8 @@ def init():
             ON bot_friend_birthdays(month,day,notification,owner_id);
         CREATE TABLE IF NOT EXISTS bot_friend_reminders(
             owner_id INTEGER NOT NULL, day TEXT NOT NULL, PRIMARY KEY(owner_id,day));
+        CREATE TABLE IF NOT EXISTS bot_friend_reminder_items(
+            friend_id INTEGER NOT NULL, day TEXT NOT NULL, PRIMARY KEY(friend_id,day));
         CREATE TABLE IF NOT EXISTS bot_rate_limits(
             user_id INTEGER, action TEXT, last_used REAL NOT NULL,
             PRIMARY KEY(user_id,action));
@@ -281,6 +283,7 @@ def prune_reminders(before_day):
     with connection() as c:
         c.execute('DELETE FROM bot_reminders WHERE day < ?', (before_day,))
         c.execute('DELETE FROM bot_friend_reminders WHERE day < ?', (before_day,))
+        c.execute('DELETE FROM bot_friend_reminder_items WHERE day < ?', (before_day,))
 
 
 def users_to_remind(day):
@@ -330,15 +333,24 @@ def friend_birthdays_on(month, day):
             ORDER BY f.owner_id,f.name COLLATE NOCASE''', (month, day))]
 
 
-def friend_birthdays_to_remind():
+def friend_birthdays_to_remind(day=None):
     """Return enabled friends belonging to users who can receive reminders."""
     with connection() as c:
-        return [dict(r) for r in c.execute('''SELECT f.owner_id,f.name,f.month,f.day,f.year,
+        if day is None:
+            return [dict(r) for r in c.execute('''SELECT f.id,f.owner_id,f.name,f.month,f.day,f.year,
+                    u.blocked,u.banned FROM bot_friend_birthdays f
+                LEFT JOIN bot_users u ON u.id=f.owner_id
+                WHERE f.notification=1 AND COALESCE(u.friend_notifications,1)=1
+                  AND COALESCE(u.blocked,0)=0 AND COALESCE(u.banned,0)=0
+                ORDER BY f.owner_id,f.name COLLATE NOCASE''')]
+        return [dict(r) for r in c.execute('''SELECT f.id,f.owner_id,f.name,f.month,f.day,f.year,
                 u.blocked,u.banned FROM bot_friend_birthdays f
             LEFT JOIN bot_users u ON u.id=f.owner_id
+            LEFT JOIN bot_friend_reminder_items r ON r.friend_id=f.id AND r.day=?
             WHERE f.notification=1 AND COALESCE(u.friend_notifications,1)=1
               AND COALESCE(u.blocked,0)=0 AND COALESCE(u.banned,0)=0
-            ORDER BY f.owner_id,f.name COLLATE NOCASE''')]
+              AND r.friend_id IS NULL
+            ORDER BY f.owner_id,f.name COLLATE NOCASE''', (day,))]
 
 
 def friend_birthday(owner_id, friend_id):
@@ -399,6 +411,17 @@ def friend_reminder_sent(owner_id, day):
 def mark_friend_reminder(owner_id, day):
     with connection() as c:
         c.execute('INSERT OR IGNORE INTO bot_friend_reminders VALUES(?,?)', (owner_id, day))
+
+
+def mark_friend_items_reminded(friend_ids, day):
+    with connection() as c:
+        c.executemany('INSERT OR IGNORE INTO bot_friend_reminder_items(friend_id,day) VALUES(?,?)',
+                      [(fid, day) for fid in friend_ids])
+
+
+def mark_user_reminded(uid, day):
+    with connection() as c:
+        c.execute('INSERT OR IGNORE INTO bot_reminders VALUES(?,?)', (uid, day))
 
 
 def update_user(uid, **values):

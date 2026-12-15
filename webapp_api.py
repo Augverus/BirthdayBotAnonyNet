@@ -176,7 +176,8 @@ async def save_birthday(request):
         return _json_error(400, "اطلاعات تاریخ درست نیست.")
     year, month, day = payload["year"], payload["month"], payload["day"]
     user_record = store.user(telegram_user.id)
-    notification = payload.get("notification", bool(user_record["notification"]) if user_record else True)
+    default_notification = bool(user_record["notification"]) if user_record and user_record["month"] else True
+    notification = payload.get("notification", default_notification)
     if (payload["calendar"] != "solar_hijri"
             or any(type(value) is not int for value in (year, month, day))
             or not isinstance(notification, bool)

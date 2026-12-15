@@ -304,7 +304,9 @@ async def mini_app_data_handler(message: Message, bot):
     except (ValueError, TypeError, KeyError, json.JSONDecodeError, RecursionError):
         await message.answer('تاریخ ارسالی معتبر نیست؛ تاریخ را دوباره بررسی کن.')
         return
-    await save_birthday(message, message.from_user.id, year, month, day, bot, notification=None)
+    current = store.user(message.from_user.id)
+    notification = None if current and current['month'] else 1
+    await save_birthday(message, message.from_user.id, year, month, day, bot, notification=notification)
 
 
 def _unique_json_object(pairs):

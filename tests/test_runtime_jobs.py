@@ -2,9 +2,9 @@
 import asyncio
 import contextlib
 import sqlite3
+from datetime import datetime
 from unittest.mock import AsyncMock, patch
-
-import jdatetime
+from zoneinfo import ZoneInfo
 
 import calendar_utils as cal
 import runtime_jobs
@@ -161,21 +161,26 @@ class DeliveryWorkerTestCase(AsyncBotTestCase):
 
 
 class ReminderWorkerTestCase(AsyncBotTestCase):
+    NOON_NOWRUZ_1403 = datetime(2024, 3, 20, 12, 0, tzinfo=ZoneInfo('Asia/Tehran'))
+
     async def asyncSetUp(self):
         await super().asyncSetUp()
         self.bot = FakeBot()
 
-    async def run_one_pass(self):
+    async def run_one_pass(self, now=NOON_NOWRUZ_1403):
         """The worker's body runs before its 30 second sleep."""
-        task = asyncio.create_task(runtime_jobs.reminder_worker(self.bot))
-        await asyncio.sleep(0.2)
-        task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await task
+        with patch.object(cal, 'local_now', return_value=now):
+            task = asyncio.create_task(runtime_jobs.reminder_worker(self.bot))
+            await asyncio.sleep(0.2)
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
 
-    async def test_reminders_are_off_by_default(self):
+    async def test_disabled_global_reminders_are_skipped(self):
         store.track_user(user(7, 'Ali'), 'k', 'message')
         store.update_user(7, month=1, day=1, notification=1)
+        store.set_setting('reminders_enabled', '0')
+        store.set_setting('reminder_time', '00:00')
         await self.run_one_pass()
         self.assertEqual(self.bot.sent, [])
 
@@ -203,9 +208,7 @@ class ReminderWorkerTestCase(AsyncBotTestCase):
         store.update_user(7, month=1, day=1, notification=1)
         store.set_setting('reminders_enabled', '1')
         store.set_setting('reminder_time', '00:00')
-        with patch.object(cal, 'today', return_value=jdatetime.date(1403, 1, 1)), \
-                patch.object(cal, 'remaining', return_value=0):
-            await self.run_one_pass()
+        await self.run_one_pass()
         self.assertIn('تولدت مبارک', self.bot.sent[0]['text'])
 
     async def test_friend_reminder_batches_same_day_friends(self):
@@ -214,11 +217,23 @@ class ReminderWorkerTestCase(AsyncBotTestCase):
         store.add_friend_birthday(7, 'Reza', 1, 1, True)
         store.set_setting('reminders_enabled', '1')
         store.set_setting('reminder_time', '00:00')
-        with patch.object(cal, 'today', return_value=jdatetime.date(1403, 1, 1)):
-            await self.run_one_pass()
+        await self.run_one_pass()
         self.assertEqual(len(self.bot.sent), 1)
         self.assertIn('Sara', self.bot.sent[0]['text'])
         self.assertIn('Reza', self.bot.sent[0]['text'])
+
+    async def test_friend_added_later_same_day_is_still_reminded(self):
+        store.track_user(user(7, 'Ali'), 'k', 'message')
+        store.add_friend_birthday(7, 'Sara', 1, 1, True)
+        store.set_setting('reminders_enabled', '1')
+        store.set_setting('reminder_time', '00:00')
+        await self.run_one_pass()
+        self.assertEqual(len(self.bot.sent), 1)
+        store.add_friend_birthday(7, 'Reza', 1, 1, True)
+        await self.run_one_pass()
+        self.assertEqual(len(self.bot.sent), 2)
+        self.assertNotIn('Sara', self.bot.sent[1]['text'])
+        self.assertIn('Reza', self.bot.sent[1]['text'])
 
     async def test_friend_reminder_skips_blocked_owner(self):
         store.track_user(user(7, 'Ali'), 'k', 'message')
@@ -226,8 +241,7 @@ class ReminderWorkerTestCase(AsyncBotTestCase):
         store.add_friend_birthday(7, 'Sara', 1, 1, True)
         store.set_setting('reminders_enabled', '1')
         store.set_setting('reminder_time', '00:00')
-        with patch.object(cal, 'today', return_value=jdatetime.date(1403, 1, 1)):
-            await self.run_one_pass()
+        await self.run_one_pass()
         self.assertEqual(self.bot.sent, [])
 
     async def test_blocked_recipient_is_flagged_when_reminder_fails(self):
@@ -238,6 +252,17 @@ class ReminderWorkerTestCase(AsyncBotTestCase):
         self.bot.send_error = forbidden()
         await self.run_one_pass()
         self.assertEqual(store.user(7)['blocked'], 1)
+
+    async def test_bad_request_reminder_stops_retrying_same_day(self):
+        store.track_user(user(7, 'Ali'), 'k', 'message')
+        store.update_user(7, month=1, day=1, notification=1)
+        store.set_setting('reminders_enabled', '1')
+        store.set_setting('reminder_time', '00:00')
+        self.bot.send_error = bad_request()
+        await self.run_one_pass()
+        self.bot.send_error = None
+        await self.run_one_pass()
+        self.assertEqual(self.bot.sent, [])
 
 
 class SupervisorTestCase(AsyncBotTestCase):

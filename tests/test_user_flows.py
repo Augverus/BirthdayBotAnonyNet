@@ -381,7 +381,21 @@ class UserFlowTestCase(AsyncBotTestCase):
             button_text=ui.DATE_CONVERTER_WEBAPP_BUTTON,
         )
         await main.mini_app_data_handler(message, self.bot)
-        self.assertEqual((store.user(7)['month'], store.user(7)['day']), (12, 1))
+        self.assertEqual((store.user(7)['month'], store.user(7)['day'], store.user(7)['notification']), (12, 1, 1))
+
+    async def test_mini_app_re_enables_notification_after_delete_but_keeps_off_on_edit(self):
+        store.update_user(7, birth_year=None, month=None, day=None, notification=0)
+        message = self.msg(None)
+        message.web_app_data = SimpleNamespace(
+            data='{"action":"save_birthday","calendar":"solar_hijri","year":1400,"month":2,"day":3}',
+            button_text=ui.DATE_CONVERTER_WEBAPP_BUTTON,
+        )
+        await main.mini_app_data_handler(message, self.bot)
+        self.assertEqual(store.user(7)['notification'], 1)
+
+        store.update_user(7, notification=0)
+        await main.mini_app_data_handler(message, self.bot)
+        self.assertEqual(store.user(7)['notification'], 0)
 
     # --- home keyboard -----------------------------------------------------
     async def test_home_keyboard_tracks_registration(self):
