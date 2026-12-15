@@ -57,15 +57,58 @@ async def capture_update_error(event: ErrorEvent):
 
 class FriendBirthdayFlow(StatesGroup):
     name = State()
-    year = State()
-    month = State()
-    day = State()
 
 
-class MyBirthdayFlow(StatesGroup):
-    year = State()
-    month = State()
-    day = State()
+def _valid_year(year, month, day):
+    if not 1 <= year <= cal.today().year:
+        return False
+    try:
+        jdatetime.date(year, month, day)
+        return True
+    except (ValueError, TypeError):
+        return False
+
+
+def _chunk(items, size):
+    return [items[i:i + size] for i in range(0, len(items), size)]
+
+
+def months_keyboard(prefix):
+    buttons = [ui.button(name, f'{prefix}:m:{idx}') for idx, name in enumerate(cal.MONTHS, 1)]
+    return ui.inline(_chunk(buttons, 3))
+
+
+def days_keyboard(prefix, month):
+    buttons = [ui.button(str(day), f'{prefix}:d:{month}:{day}') for day in range(1, cal.days_in_month(month) + 1)]
+    rows = _chunk(buttons, 7)
+    rows.append([ui.button('↩️ تغییر ماه', f'{prefix}:months')])
+    return ui.inline(rows)
+
+
+def decades_keyboard(prefix, month, day):
+    today_year = cal.today().year
+    top_decade = (today_year // 10) * 10
+    buttons = []
+    for start in range(top_decade, 1299, -10):
+        end = min(start + 9, today_year)
+        if any(_valid_year(year, month, day) for year in range(start, end + 1)):
+            label = f'{start} تا {end}' if start < end else str(start)
+            buttons.append(ui.button(label, f'{prefix}:dec:{month}:{day}:{start}'))
+    rows = [[ui.button('✅ ثبت بدون سال', f'{prefix}:skip:{month}:{day}', 'success')], *_chunk(buttons, 2)]
+    rows.append([ui.button('↩️ تغییر روز', f'{prefix}:m:{month}')])
+    return ui.inline(rows)
+
+
+def years_keyboard(prefix, month, day, start_year):
+    end_year = min(start_year + 9, cal.today().year)
+    buttons = [
+        ui.button(str(year), f'{prefix}:y:{month}:{day}:{year}')
+        for year in range(start_year, end_year + 1)
+        if _valid_year(year, month, day)
+    ]
+    rows = _chunk(buttons, 3)
+    rows.append([ui.button('↩️ تغییر دهه', f'{prefix}:d:{month}:{day}')])
+    return ui.inline(rows)
 
 
 def _cancel_requested(message):
@@ -410,61 +453,70 @@ async def friend_name(message: Message, state: FSMContext):
         await message.answer('لطفاً نامی کوتاه‌تر از ۸۰ نویسه بفرست.')
         return
     await state.update_data(friend_name=name)
-    await state.set_state(FriendBirthdayFlow.year)
-    await message.answer('سال تولدش را با عدد وارد کن (شمسی؛ اعداد فارسی، عربی یا انگلیسی پذیرفته می‌شوند).')
-
-
-@user_router.message(FriendBirthdayFlow.year)
-async def friend_year(message: Message, state: FSMContext):
-    if await _cancel_flow(message, state):
-        return
-    try:
-        year = cal.parse_number(message.text)
-        if not 1 <= year <= cal.today().year:
-            raise ValueError
-    except ValueError:
-        await message.answer('سال تولد را با عدد معتبر و نه در آینده وارد کن.')
-        return
-    await state.update_data(friend_year=year)
-    await state.set_state(FriendBirthdayFlow.month)
-    await message.answer('ماه تولدش را با عدد وارد کن (۱ تا ۱۲).')
-
-
-@user_router.message(FriendBirthdayFlow.month)
-async def friend_month(message: Message, state: FSMContext):
-    if await _cancel_flow(message, state):
-        return
-    try:
-        month = cal.parse_number(message.text)
-        if not 1 <= month <= 12:
-            raise ValueError
-    except ValueError:
-        await message.answer('ماه را با عددی بین ۱ تا ۱۲ وارد کن.')
-        return
-    await state.update_data(friend_month=month)
-    await state.set_state(FriendBirthdayFlow.day)
-    await message.answer('روز تولدش را با عدد وارد کن.')
-
-
-@user_router.message(FriendBirthdayFlow.day)
-async def friend_day(message: Message, state: FSMContext):
-    if await _cancel_flow(message, state):
-        return
-    data = await state.get_data()
-    try:
-        day = cal.parse_number(message.text)
-        jdatetime.date(data['friend_year'], data['friend_month'], day)
-    except (ValueError, TypeError, KeyError):
-        await message.answer('این روز در آن سال و ماه معتبر نیست؛ روز را دوباره با عدد وارد کن.')
-        return
-    await state.update_data(friend_day=day)
     await state.set_state()
     await message.answer(
-        f"{ui.emoji('birthday', '🎂')} تولد <b>{escape(data['friend_name'])}</b>: "
-        f"{cal.birthday_text(data['friend_month'], day, data['friend_year'])}\n\n"
-        'دوست داری روزهای نزدیک تولدش بهت یادآوری کنم؟', parse_mode='HTML', reply_markup=ui.inline([
-            [ui.button('🔔 بله، یادآوری کن', 'friend:notify:1', 'success'),
-             ui.button('🔕 بدون یادآوری', 'friend:notify:0', 'primary')]]))
+        f'{ui.emoji("birthday", "🎂")} ماه تولد <b>{escape(name)}</b> را انتخاب کن:',
+        parse_mode='HTML', reply_markup=months_keyboard('frb'))
+
+
+@user_router.callback_query(F.data.startswith('frb:'))
+async def friend_calendar_callback(callback: CallbackQuery, state: FSMContext):
+    data = await state.get_data()
+    name = data.get('friend_name')
+    if not name:
+        await callback.answer('لطفاً دوباره از بخش تولد عزیزان شروع کن.', show_alert=True)
+        return
+    parts = callback.data.split(':')
+    step = parts[1] if len(parts) > 1 else ''
+    try:
+        if step == 'months':
+            await callback.answer()
+            await callback.message.edit_text(
+                f'{ui.emoji("birthday", "🎂")} ماه تولد <b>{escape(name)}</b> را انتخاب کن:',
+                parse_mode='HTML', reply_markup=months_keyboard('frb'))
+        elif step == 'm':
+            month = int(parts[2])
+            if not 1 <= month <= 12:
+                raise ValueError
+            await callback.answer()
+            await callback.message.edit_text(
+                f'📅 ماه تولد <b>{escape(name)}</b>: <b>{cal.MONTHS[month - 1]}</b>\n\nروز را انتخاب کن:',
+                parse_mode='HTML', reply_markup=days_keyboard('frb', month))
+        elif step == 'd':
+            month, day = int(parts[2]), int(parts[3])
+            if not cal.valid_birthday(month, day):
+                raise ValueError
+            await callback.answer()
+            await callback.message.edit_text(
+                f'📅 <b>{escape(name)}</b> — <b>{cal.birthday_text(month, day)}</b>\n\n'
+                'اگر سال تولدش را هم می‌دانی دهه را انتخاب کن؛ وگرنه «ثبت بدون سال» را بزن:',
+                parse_mode='HTML', reply_markup=decades_keyboard('frb', month, day))
+        elif step == 'dec':
+            month, day, start_year = int(parts[2]), int(parts[3]), int(parts[4])
+            if not cal.valid_birthday(month, day) or not 1300 <= start_year <= cal.today().year:
+                raise ValueError
+            await callback.answer()
+            await callback.message.edit_text(
+                f'📅 <b>{escape(name)}</b> — <b>{cal.birthday_text(month, day)}</b>\n\nسال تولد را انتخاب کن:',
+                parse_mode='HTML', reply_markup=years_keyboard('frb', month, day, start_year))
+        elif step in ('skip', 'y'):
+            month, day = int(parts[2]), int(parts[3])
+            year = int(parts[4]) if step == 'y' else None
+            if not cal.valid_birthday(month, day) or (year is not None and not _valid_year(year, month, day)):
+                raise ValueError
+            await state.update_data(friend_year=year, friend_month=month, friend_day=day)
+            await state.set_state()
+            await callback.answer()
+            await callback.message.edit_text(
+                f"{ui.emoji('birthday', '🎂')} تولد <b>{escape(name)}</b>: "
+                f"{cal.birthday_text(month, day, year)}\n\n"
+                'دوست داری روزهای نزدیک تولدش بهت یادآوری کنم؟', parse_mode='HTML', reply_markup=ui.inline([
+                    [ui.button('🔔 بله، یادآوری کن', 'friend:notify:1', 'success'),
+                     ui.button('🔕 بدون یادآوری', 'friend:notify:0', 'primary')]]))
+        else:
+            raise ValueError
+    except (ValueError, IndexError):
+        await callback.answer('تاریخ انتخاب‌شده معتبر نیست.', show_alert=True)
 
 
 @user_router.callback_query(F.data.startswith('friend:notify:'))
@@ -472,8 +524,8 @@ async def friend_save(callback: CallbackQuery, state: FSMContext):
     try:
         enabled = int(callback.data.rsplit(':', 1)[1])
         data = await state.get_data()
-        year, month, day, name = (data['friend_year'], data['friend_month'],
-                                  data['friend_day'], data['friend_name'])
+        year = data.get('friend_year')
+        month, day, name = data['friend_month'], data['friend_day'], data['friend_name']
         if enabled not in (0, 1):
             raise ValueError()
     except (KeyError, ValueError, TypeError):
@@ -563,13 +615,13 @@ async def friend_delete(callback: CallbackQuery):
 @user_router.message(Command('help'))
 async def help_handler(message: Message):
     reminder_time = store.setting('reminder_time', f'{config.REMINDER_HOUR:02}:{config.REMINDER_MINUTE:02}')
-    text = (f'''🎂 تولدت را با سال، ماه و روز ثبت کن و روزهای مانده یا گذشته را ببین.
+    text = (f'''🎂 تولدت را با تقویم شیشه‌ای ثبت کن و روزهای مانده یا گذشته را ببین.
 👥 در بخش تولد عزیزان، تا ۵۰ تولد از خانواده و دوستانت را ذخیره کن.
 🗓 مبدل تاریخ در مینی‌اپ، تقویم شمسی، میلادی و قمری را تبدیل و تولدها را مدیریت می‌کند.
 🔔 یادآوری تولد خودت و عزیزانت در روز تولد و ۱۰، ۷ و ۳ روز مانده (ساعت {reminder_time}) ارسال می‌شود.
 
 /mybirthday — شمارش معکوس تولد خودت
-/setbirthday سال ماه روز — ثبت تاریخ شمسی با عدد فارسی، عربی یا انگلیسی
+/setbirthday [سال] ماه روز — ثبت تاریخ شمسی با عدد فارسی، عربی یا انگلیسی
 /deletebirthday — حذف تولد خودت
 /friends — دیدن تولدهای عزیزان و روشن/خاموش کردن یادآوری کلی یا هر نفر
 /id — شناسه عددی
@@ -591,119 +643,90 @@ async def register_handler(message: Message, state: FSMContext):
     current = store.user(message.from_user.id)
     if current and current['month'] and current['day']:
         date = cal.birthday_text(current['month'], current['day'], current.get('birth_year'))
-        year_note = '' if current.get('birth_year') else '\nسال در ثبت قبلی ذخیره نشده؛ با تأیید، فقط سال را وارد می‌کنی.'
         await message.answer(
-            f'{ui.emoji("birthday", "🎂")} <b>تاریخ تولد ثبت‌شده‌ات</b>\n{date}{year_note}\n\n'
+            f'{ui.emoji("birthday", "🎂")} <b>تاریخ تولد ثبت‌شده‌ات</b>\n{date}\n\n'
             'این تاریخ درسته؟', parse_mode='HTML', reply_markup=ui.inline([[
                 ui.button('✅ تأیید', 'mybirthday:confirm', 'success', key='on'),
                 ui.button('✏️ تغییر تاریخ تولد', 'mybirthday:change', 'primary', key='edit')
             ]]))
         return
-    await ask_birthday_year(message, state)
-
-
-async def ask_birthday_year(message, state, existing_month=None, existing_day=None):
-    if existing_month is not None and existing_day is not None:
-        await state.update_data(existing_birthday=True, existing_month=existing_month,
-                                existing_day=existing_day)
-    await state.set_state(MyBirthdayFlow.year)
-    await message.answer('سال تولدت رو با عدد وارد کن (شمسی؛ اعداد فارسی، عربی یا انگلیسی پذیرفته می‌شن).')
+    await message.answer(
+        f'{ui.emoji("birthday", "🎂")} ماه تولدت رو انتخاب کن:',
+        parse_mode='HTML', reply_markup=months_keyboard('myb'))
 
 
 @user_router.callback_query(F.data == 'mybirthday:confirm')
-async def confirm_birthday(callback: CallbackQuery, state: FSMContext):
+async def confirm_birthday(callback: CallbackQuery):
     current = store.user(callback.from_user.id)
     if not current or not current['month'] or not current['day']:
         await callback.answer('تاریخی برای تأیید پیدا نشد.', show_alert=True)
         return
-    if current.get('birth_year'):
-        await callback.answer('تاریخ تولدت تأیید شد.')
-        await callback.message.edit_text(
-            f'{ui.emoji("on", "✅")} تاریخ تولدت تأیید شد: '
-            f'<b>{cal.birthday_text(current["month"], current["day"], current["birth_year"])}</b>',
-            parse_mode='HTML', reply_markup=ui.inline([]))
-        return
-    await callback.answer()
-    await state.update_data(existing_birthday=True, existing_month=current['month'],
-                            existing_day=current['day'])
-    await state.set_state(MyBirthdayFlow.year)
+    await callback.answer('تاریخ تولدت تأیید شد.')
     await callback.message.edit_text(
-        f'{ui.emoji("birthday", "🎂")} تاریخ ثبت‌شده: '
-        f'<b>{cal.birthday_text(current["month"], current["day"])}</b>\n'
-        'فقط سال شمسی تولدت رو با عدد بفرست تا به همین تاریخ اضافه بشه.', parse_mode='HTML',
-        reply_markup=ui.inline([]))
+        f'{ui.emoji("on", "✅")} تاریخ تولدت تأیید شد: '
+        f'<b>{cal.birthday_text(current["month"], current["day"], current.get("birth_year"))}</b>',
+        parse_mode='HTML')
 
 
-@user_router.callback_query(F.data == 'mybirthday:change')
-async def change_birthday(callback: CallbackQuery, state: FSMContext):
+@user_router.callback_query(F.data.in_({'mybirthday:change', 'myb:months', 'set_birthday', 'back_to_months'}))
+async def my_birthday_months(callback: CallbackQuery, state: FSMContext):
+    await state.clear()
     await callback.answer()
-    await state.clear()
-    await state.set_state(MyBirthdayFlow.year)
     await callback.message.edit_text(
-        'سال تولدت رو با عدد وارد کن (شمسی؛ اعداد فارسی، عربی یا انگلیسی پذیرفته می‌شن).',
-        reply_markup=ui.inline([]))
+        f'{ui.emoji("birthday", "🎂")} ماه تولدت رو انتخاب کن:',
+        parse_mode='HTML', reply_markup=months_keyboard('myb'))
 
 
-@user_router.message(MyBirthdayFlow.year)
-async def my_birthday_year(message: Message, state: FSMContext, bot):
-    if await _cancel_flow(message, state):
-        return
+@user_router.callback_query(F.data.startswith(('myb:', 'month:', 'day:')))
+async def my_birthday_calendar_callback(callback: CallbackQuery, bot):
+    parts = callback.data.split(':')
+    if parts[0] in ('month', 'day'):
+        step, args = ('m' if parts[0] == 'month' else 'd'), parts[1:]
+    else:
+        step, args = (parts[1] if len(parts) > 1 else ''), parts[2:]
     try:
-        year = cal.parse_number(message.text)
-        if not 1 <= year <= cal.today().year:
+        if step == 'm':
+            month = int(args[0])
+            if not 1 <= month <= 12:
+                raise ValueError
+            await callback.answer()
+            await callback.message.edit_text(
+                f'📅 ماه: <b>{cal.MONTHS[month - 1]}</b>\n\nروز تولدت رو انتخاب کن:',
+                parse_mode='HTML', reply_markup=days_keyboard('myb', month))
+        elif step == 'd':
+            month, day = int(args[0]), int(args[1])
+            if not cal.valid_birthday(month, day):
+                raise ValueError
+            await callback.answer()
+            await callback.message.edit_text(
+                f'📅 <b>{cal.birthday_text(month, day)}</b>\n\n'
+                'اگر می‌خوای سال تولدت هم ثبت بشه دهه رو انتخاب کن؛ وگرنه «ثبت بدون سال» رو بزن:',
+                parse_mode='HTML', reply_markup=decades_keyboard('myb', month, day))
+        elif step == 'dec':
+            month, day, start_year = int(args[0]), int(args[1]), int(args[2])
+            if not cal.valid_birthday(month, day) or not 1300 <= start_year <= cal.today().year:
+                raise ValueError
+            await callback.answer()
+            await callback.message.edit_text(
+                f'📅 <b>{cal.birthday_text(month, day)}</b>\n\nسال تولدت رو انتخاب کن:',
+                parse_mode='HTML', reply_markup=years_keyboard('myb', month, day, start_year))
+        elif step in ('skip', 'y'):
+            month, day = int(args[0]), int(args[1])
+            year = int(args[2]) if step == 'y' else None
+            if not cal.valid_birthday(month, day) or (year is not None and not _valid_year(year, month, day)):
+                raise ValueError
+            uid = callback.from_user.id
+            current = store.user(uid)
+            notification = None if current and current['month'] else 1
+            await callback.answer('ثبت شد!')
+            await callback.message.edit_text(
+                f'{ui.emoji("on", "✅")} تاریخ انتخاب‌شده: <b>{cal.birthday_text(month, day, year)}</b>',
+                parse_mode='HTML')
+            await save_birthday(callback.message, uid, year, month, day, bot, notification=notification)
+        else:
             raise ValueError
-    except ValueError:
-        await message.answer('سال تولد رو با عدد معتبر و نه در آینده وارد کن.')
-        return
-    data = await state.get_data()
-    if data.get('existing_birthday'):
-        month, day = data['existing_month'], data['existing_day']
-        try:
-            jdatetime.date(year, month, day)
-        except ValueError:
-            await message.answer('این روز در سالی که فرستادی وجود نداره. سال درست رو بفرست یا «تغییر تاریخ تولد» رو انتخاب کن.')
-            return
-        await state.clear()
-        await save_birthday(message, message.from_user.id, year, month, day, bot,
-                            notification=None)
-        return
-    await state.update_data(birthday_year=year)
-    await state.set_state(MyBirthdayFlow.month)
-    await message.answer('ماه تولدت رو با عدد وارد کن (۱ تا ۱۲).')
-
-
-@user_router.message(MyBirthdayFlow.month)
-async def my_birthday_month(message: Message, state: FSMContext):
-    if await _cancel_flow(message, state):
-        return
-    try:
-        month = cal.parse_number(message.text)
-        if not 1 <= month <= 12:
-            raise ValueError
-    except ValueError:
-        await message.answer('ماه رو با عددی بین ۱ تا ۱۲ وارد کن.')
-        return
-    await state.update_data(birthday_month=month)
-    await state.set_state(MyBirthdayFlow.day)
-    await message.answer('روز تولدت رو با عدد وارد کن.')
-
-
-@user_router.message(MyBirthdayFlow.day)
-async def my_birthday_day(message: Message, state: FSMContext, bot):
-    if await _cancel_flow(message, state):
-        return
-    data = await state.get_data()
-    try:
-        day = cal.parse_number(message.text)
-        jdatetime.date(data['birthday_year'], data['birthday_month'], day)
-    except (ValueError, TypeError, KeyError):
-        await message.answer('این روز در آن سال و ماه معتبر نیست؛ روز رو دوباره با عدد وارد کن.')
-        return
-    await state.clear()
-    current = store.user(message.from_user.id)
-    notification = None if current and current['month'] else 1
-    await save_birthday(message, message.from_user.id, data['birthday_year'],
-                        data['birthday_month'], day, bot, notification=notification)
+    except (ValueError, IndexError):
+        await callback.answer('تاریخ انتخاب‌شده معتبر نیست.', show_alert=True)
 
 
 async def save_birthday(message, uid, year, month, day, bot, notification=1):
@@ -721,13 +744,6 @@ async def save_birthday(message, uid, year, month, day, bot, notification=1):
     await notify_admin(bot, f'🎂 تولد ثبت شد.\nشناسه: <code>{uid}</code>\n{cal.birthday_text(month, day, year)}', uid)
 
 
-@user_router.callback_query(F.data.in_({'set_birthday', 'back_to_months'}))
-@user_router.callback_query(F.data.startswith('month:'))
-@user_router.callback_query(F.data.startswith('day:'))
-async def obsolete_birthday_keyboard(callback: CallbackQuery):
-    await callback.answer('برای ثبت یا ویرایش تاریخ، دکمهٔ مربوط را از منوی پایین بزن و سال، ماه و روز را با عدد وارد کن.', show_alert=True)
-
-
 @user_router.callback_query(F.data == 'user:home')
 @user_router.callback_query(F.data == 'check_join')
 async def home_callback(callback: CallbackQuery, state: FSMContext):
@@ -738,14 +754,21 @@ async def home_callback(callback: CallbackQuery, state: FSMContext):
 
 @user_router.message(Command('setbirthday'))
 async def setbirthday_command(message: Message, bot):
+    parts = (message.text or '').split()[1:]
     try:
-        _, year, month, day = message.text.split()
-        year, month, day = map(cal.parse_number, (year, month, day))
-        if year > cal.today().year:
+        if len(parts) == 2:
+            year = None
+            month, day = map(cal.parse_number, parts)
+            if not cal.valid_birthday(month, day):
+                raise ValueError
+        elif len(parts) == 3:
+            year, month, day = map(cal.parse_number, parts)
+            if not _valid_year(year, month, day):
+                raise ValueError
+        else:
             raise ValueError
-        jdatetime.date(year, month, day)
     except ValueError:
-        await message.answer('فرمت: /setbirthday سال ماه روز\nمثال شمسی: /setbirthday ۱۳۷۰ ۷ ۲۵')
+        await message.answer('فرمت: /setbirthday ماه روز یا /setbirthday سال ماه روز\nمثال شمسی: /setbirthday ۱۳۷۰ ۷ ۲۵')
         return
     await save_birthday(message, message.from_user.id, year, month, day, bot)
 
