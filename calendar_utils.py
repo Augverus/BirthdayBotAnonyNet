@@ -114,6 +114,18 @@ def gregorian_to_hijri(g_date):
     return (year, month, day)
 
 
+def due_month_days(days_set):
+    """Return Jalali (month, day) pairs whose remaining(m, d) is in days_set."""
+    base = local_now().date()
+    pairs = set()
+    for offset in days_set:
+        target = jdatetime.date.fromgregorian(date=base + timedelta(days=offset))
+        pairs.add((target.month, target.day))
+        if target.month == 12 and target.day == 29 and not jdatetime.date(target.year, 1, 1).isleap():
+            pairs.add((12, 30))
+    return sorted(pairs)
+
+
 def today_dates():
     """Return weekday name and (year, month, day) for Solar Hijri, Islamic, and Gregorian."""
     g_date = local_now().date()

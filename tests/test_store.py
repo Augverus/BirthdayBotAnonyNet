@@ -410,5 +410,44 @@ class MissingDatabaseGuardTestCase(unittest.TestCase):
         self.assertEqual(store.setting('custom_emoji'), '1')
 
 
+class BatchQueryHelpersTestCase(BotTestCase):
+    def test_recent_jobs_deliverable_count_and_pending_deliveries(self):
+        store.track_user(user(1), 'k1', 'message')
+        store.track_user(user(2), 'k2', 'message')
+        store.track_user(user(3), 'k3', 'message')
+        store.update_user(2, blocked=1)
+        store.update_user(3, banned=1)
+        self.assertEqual(store.deliverable_user_count(), 1)
+
+        jid = store.create_draft(1001, 1001, 5, None)
+        store.enqueue(jid, 1001)
+        store.update_user(1, blocked=1)
+        store.track_user(user(4), 'k4', 'message')
+        with store.connection() as c:
+            c.execute('INSERT INTO bot_deliveries(job_id,user_id) VALUES(?,?)', (jid, 4))
+
+        self.assertEqual(store.pending_deliveries(jid, 10), [4])
+        jobs = store.recent_jobs_with_counts(1001)
+        self.assertEqual((jobs[0]['failed'], jobs[0]['pending']), (1, 1))
+
+        chat = group_chat(-1009, 'Grp9')
+        store.group_message(FakeMessage(text='hi', from_user=user(1), chat=chat, message_id=1))
+        self.assertEqual(store.group(-1009)['title'], 'Grp9')
+        self.assertIsNone(store.group(-9999))
+
+    def test_due_dates_filter_on_users_and_friends(self):
+        store.track_user(user(7), 'k7', 'message')
+        store.update_user(7, month=3, day=5, notification=1)
+        store.track_user(user(8), 'k8', 'message')
+        store.update_user(8, month=4, day=6, notification=1)
+        store.add_friend_birthday(7, 'Due', 3, 5, True)
+        store.add_friend_birthday(7, 'Later', 4, 6, True)
+
+        self.assertEqual([u['id'] for u in store.users_to_remind('2024-06-01', [(3, 5)])], [7])
+        self.assertEqual(store.users_to_remind('2024-06-01', []), [])
+        self.assertEqual([f['name'] for f in store.friend_birthdays_to_remind('2024-06-01', [(3, 5)])], ['Due'])
+        self.assertEqual(store.friend_birthdays_to_remind('2024-06-01', []), [])
+
+
 if __name__ == '__main__':
     unittest.main()

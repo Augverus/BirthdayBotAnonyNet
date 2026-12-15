@@ -12,6 +12,9 @@ import config
 log = logging.getLogger(__name__)
 
 _connections = threading.local()
+_settings_lock = threading.Lock()
+_settings_cache = {}
+_MISSING = object()
 
 
 def now():
@@ -54,6 +57,7 @@ def connection():
 
 def close_connection():
     """Close this thread's cached SQLite connection during shutdown."""
+    _settings_cache.clear()
     conn = getattr(_connections, 'conn', None)
     if conn is not None:
         conn.close()
@@ -64,6 +68,8 @@ def close_connection():
 
 def init():
     _guard_missing_database()
+    with _settings_lock:
+        _settings_cache.pop(str(config.DB_PATH), None)
     with connection() as c:
         c.execute('PRAGMA journal_mode=WAL')
         c.executescript('''
@@ -115,6 +121,7 @@ def init():
             id INTEGER PRIMARY KEY AUTOINCREMENT, source TEXT NOT NULL,
             detail TEXT NOT NULL, created_at TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS bot_users_last_seen ON bot_users(last_seen DESC,id);
+        CREATE INDEX IF NOT EXISTS bot_users_birthday ON bot_users(month,day) WHERE month IS NOT NULL;
         CREATE INDEX IF NOT EXISTS bot_deliveries_pending_job ON bot_deliveries(job_id,user_id)
             WHERE status='pending';
         ''')
@@ -199,14 +206,25 @@ def _import_legacy_users(c):
 
 
 def setting(key, default=''):
+    db_key = str(config.DB_PATH)
+    with _settings_lock:
+        cached = _settings_cache.get(db_key, {}).get(key, _MISSING)
+    if cached is not _MISSING:
+        return default if cached is None else cached
     with connection() as c:
         row = c.execute('SELECT value FROM settings WHERE key=?', (key,)).fetchone()
-        return row['value'] if row else default
+        value = row['value'] if row else None
+    with _settings_lock:
+        _settings_cache.setdefault(db_key, {})[key] = value
+    return default if value is None else value
 
 
 def set_setting(key, value):
+    stored = str(value)
     with connection() as c:
-        c.execute('INSERT INTO settings VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', (key, str(value)))
+        c.execute('INSERT INTO settings VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', (key, stored))
+    with _settings_lock:
+        _settings_cache.setdefault(str(config.DB_PATH), {})[key] = stored
 
 
 def audit(admin_id, action, detail=''):
@@ -286,14 +304,27 @@ def prune_reminders(before_day):
         c.execute('DELETE FROM bot_friend_reminder_items WHERE day < ?', (before_day,))
 
 
-def users_to_remind(day):
+def _month_day_clause(alias, due_dates):
+    clause = ' OR '.join(f'({alias}.month=? AND {alias}.day=?)' for _ in due_dates)
+    params = [val for pair in due_dates for val in pair]
+    return f'({clause})', params
+
+
+def users_to_remind(day, due_dates=None):
     """Users due a countdown note today that have not received one yet."""
+    if due_dates is not None and not due_dates:
+        return []
+    params = [day]
+    filter_sql = 'u.month IS NOT NULL'
+    if due_dates is not None:
+        filter_sql, date_params = _month_day_clause('u', due_dates)
+        params.extend(date_params)
     with connection() as c:
-        return [dict(r) for r in c.execute('''SELECT u.* FROM bot_users u
+        return [dict(r) for r in c.execute(f'''SELECT u.* FROM bot_users u
             LEFT JOIN bot_reminders r ON r.user_id=u.id AND r.day=?
-            WHERE u.month IS NOT NULL AND u.notification=1
+            WHERE {filter_sql} AND u.notification=1
               AND u.blocked=0 AND u.banned=0 AND r.user_id IS NULL
-            ORDER BY u.id''', (day,))]
+            ORDER BY u.id''', params)]
 
 
 def add_friend_birthday(owner_id, name, month, day, notification=True, year=None):
@@ -333,24 +364,31 @@ def friend_birthdays_on(month, day):
             ORDER BY f.owner_id,f.name COLLATE NOCASE''', (month, day))]
 
 
-def friend_birthdays_to_remind(day=None):
+def friend_birthdays_to_remind(day=None, due_dates=None):
     """Return enabled friends belonging to users who can receive reminders."""
+    if due_dates is not None and not due_dates:
+        return []
+    date_filter = ''
+    date_params = []
+    if due_dates is not None:
+        clause, date_params = _month_day_clause('f', due_dates)
+        date_filter = f' AND {clause}'
     with connection() as c:
         if day is None:
-            return [dict(r) for r in c.execute('''SELECT f.id,f.owner_id,f.name,f.month,f.day,f.year,
+            return [dict(r) for r in c.execute(f'''SELECT f.id,f.owner_id,f.name,f.month,f.day,f.year,
                     u.blocked,u.banned FROM bot_friend_birthdays f
                 LEFT JOIN bot_users u ON u.id=f.owner_id
                 WHERE f.notification=1 AND COALESCE(u.friend_notifications,1)=1
-                  AND COALESCE(u.blocked,0)=0 AND COALESCE(u.banned,0)=0
-                ORDER BY f.owner_id,f.name COLLATE NOCASE''')]
-        return [dict(r) for r in c.execute('''SELECT f.id,f.owner_id,f.name,f.month,f.day,f.year,
+                  AND COALESCE(u.blocked,0)=0 AND COALESCE(u.banned,0)=0{date_filter}
+                ORDER BY f.owner_id,f.name COLLATE NOCASE''', date_params)]
+        return [dict(r) for r in c.execute(f'''SELECT f.id,f.owner_id,f.name,f.month,f.day,f.year,
                 u.blocked,u.banned FROM bot_friend_birthdays f
             LEFT JOIN bot_users u ON u.id=f.owner_id
             LEFT JOIN bot_friend_reminder_items r ON r.friend_id=f.id AND r.day=?
             WHERE f.notification=1 AND COALESCE(u.friend_notifications,1)=1
               AND COALESCE(u.blocked,0)=0 AND COALESCE(u.banned,0)=0
-              AND r.friend_id IS NULL
-            ORDER BY f.owner_id,f.name COLLATE NOCASE''', (day,))]
+              AND r.friend_id IS NULL{date_filter}
+            ORDER BY f.owner_id,f.name COLLATE NOCASE''', [day, *date_params])]
 
 
 def friend_birthday(owner_id, friend_id):
@@ -444,6 +482,11 @@ def all_users():
         return [dict(r) for r in c.execute('SELECT * FROM bot_users ORDER BY id')]
 
 
+def deliverable_user_count():
+    with connection() as c:
+        return c.execute('SELECT COUNT(*) FROM bot_users WHERE blocked=0 AND banned=0 AND id>0').fetchone()[0]
+
+
 def stats(since_today, since_week, month, day):
     with connection() as c:
         r = dict(c.execute('''SELECT COUNT(*) total,
@@ -498,6 +541,12 @@ def groups():
         return [dict(r) for r in c.execute('SELECT * FROM bot_groups ORDER BY last_seen DESC')]
 
 
+def group(gid):
+    with connection() as c:
+        row = c.execute('SELECT * FROM bot_groups WHERE id=?', (gid,)).fetchone()
+        return dict(row) if row else None
+
+
 def group_messages(gid, offset=0):
     with connection() as c:
         return [dict(r) for r in c.execute('SELECT * FROM bot_group_messages WHERE chat_id=? ORDER BY message_id DESC LIMIT 5 OFFSET ?', (gid, offset))]
@@ -534,6 +583,32 @@ def job_counts(jid):
         return dict(c.execute('''SELECT COUNT(*) total,
             COALESCE(SUM(status='sent'),0) sent, COALESCE(SUM(status='failed'),0) failed,
             COALESCE(SUM(status='pending'),0) pending FROM bot_deliveries WHERE job_id=?''', (jid,)).fetchone())
+
+
+def recent_jobs_with_counts(admin_id, limit=8):
+    with connection() as c:
+        return [dict(r) for r in c.execute('''SELECT j.*,
+                COUNT(d.user_id) AS total,
+                COALESCE(SUM(d.status='sent'),0) AS sent,
+                COALESCE(SUM(d.status='failed'),0) AS failed,
+                COALESCE(SUM(d.status='pending'),0) AS pending
+            FROM bot_jobs j
+            LEFT JOIN bot_deliveries d ON d.job_id=j.id
+            WHERE j.admin_id=?
+            GROUP BY j.id
+            ORDER BY j.id DESC
+            LIMIT ?''', (admin_id, limit))]
+
+
+def pending_deliveries(job_id, limit):
+    with connection() as c:
+        c.execute('''UPDATE bot_deliveries
+            SET status='failed', attempts=attempts+1, error='Unavailable'
+            WHERE job_id=? AND status='pending'
+              AND user_id IN (SELECT id FROM bot_users WHERE blocked=1 OR banned=1)''', (job_id,))
+        return [r[0] for r in c.execute(
+            "SELECT user_id FROM bot_deliveries WHERE job_id=? AND status='pending' LIMIT ?",
+            (job_id, limit))]
 
 
 def requeue_failed(jid, admin_id):

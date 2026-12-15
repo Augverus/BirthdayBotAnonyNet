@@ -117,18 +117,8 @@ async def delivery_worker(bot):
             with store.connection() as c:
                 c.execute("UPDATE bot_jobs SET status='cancelled' WHERE id=?", (job['id'],))
             continue
-        with store.connection() as c:
-            items = c.execute("SELECT user_id FROM bot_deliveries WHERE job_id=? AND status='pending' LIMIT ?", (job['id'], rate())).fetchall()
-        for row in items:
-            current = store.job(job['id'])
-            if current['status'] == 'cancelled':
-                break
-            uid = row['user_id']
-            u = store.user(uid)
-            if u and (u['blocked'] or u['banned']):
-                ok, error = False, 'Unavailable'
-            else:
-                ok, error = await copy_one(bot, uid, job['source_chat'], job['source_message'])
+        for uid in store.pending_deliveries(job['id'], rate()):
+            ok, error = await copy_one(bot, uid, job['source_chat'], job['source_message'])
             with store.connection() as c:
                 c.execute('''UPDATE bot_deliveries SET status=?,attempts=attempts+1,error=?
                     WHERE job_id=? AND user_id=?''', ('sent' if ok else 'failed', error, job['id'], uid))
@@ -176,9 +166,10 @@ async def reminder_worker(bot):
             last_pruned_day = day_key
         hour, minute = map(int, store.setting('reminder_time', f'{config.REMINDER_HOUR:02}:{config.REMINDER_MINUTE:02}').split(':'))
         if store.setting('reminders_enabled', '0') == '1' and (t.hour, t.minute) >= (hour, minute):
+            due_dates = cal.due_month_days(REMINDER_DAYS)
             # Batch all unreminded friends due today or in 3, 7, or 10 days per owner.
             friend_groups = {}
-            for friend in store.friend_birthdays_to_remind(day_key):
+            for friend in store.friend_birthdays_to_remind(day_key, due_dates):
                 try:
                     days = cal.remaining(friend['month'], friend['day'])
                 except (TypeError, ValueError):
@@ -198,7 +189,7 @@ async def reminder_worker(bot):
                         lines.append(f'{ui.emoji("until", "⏳")} {days} روز تا تولد {name} مانده ({date})')
                 if await _deliver_reminder(bot, owner_id, _message_chunks(lines), 'friends birthday reminders'):
                     store.mark_friend_items_reminded([f['id'] for f, _ in birthdays], day_key)
-            for u in store.users_to_remind(day_key):
+            for u in store.users_to_remind(day_key, due_dates):
                 try:
                     days = cal.remaining(u['month'], u['day'])
                 except (TypeError, ValueError):

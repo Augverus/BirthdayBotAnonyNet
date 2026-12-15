@@ -253,16 +253,14 @@ async def admin_callback(callback: CallbackQuery, state: FSMContext, bot):
                              ui.inline([[ui.button('📊 پیگیری', 'adm:jobs')], back()]))
         await state.clear()
     elif action == 'jobs':
-        with store.connection() as c:
-            jobs = c.execute('SELECT * FROM bot_jobs WHERE admin_id=? ORDER BY id DESC LIMIT 8', (aid,)).fetchall()
+        jobs = store.recent_jobs_with_counts(aid, 8)
         lines, rows = ['📨 <b>ارسال‌های اخیر</b>'], []
         labels = {'draft':'منتظر تأیید', 'queued':'در صف', 'running':'در حال ارسال', 'done':'تمام‌شده', 'cancelled':'لغوشده'}
         for j in jobs:
-            counts = store.job_counts(j['id'])
-            lines.append(f'#{j["id"]} · {labels.get(j["status"], j["status"])}\n✅ {counts["sent"]}  ❌ {counts["failed"]}  ⏳ {counts["pending"]}')
+            lines.append(f'#{j["id"]} · {labels.get(j["status"], j["status"])}\n✅ {j["sent"]}  ❌ {j["failed"]}  ⏳ {j["pending"]}')
             if j['status'] in ('running', 'queued'):
                 rows.append([ui.button(f'✖️ توقف ارسال #{j["id"]}', f'adm:stop:{j["id"]}', 'danger')])
-            if counts['failed'] and j['status'] in ('done', 'cancelled'):
+            if j['failed'] and j['status'] in ('done', 'cancelled'):
                 rows.append([ui.button(f'🔁 تلاش مجدد ناموفق‌ها #{j["id"]}', f'adm:retry:{j["id"]}')])
         rows.extend([[ui.button('🔄 تازه‌سازی', 'adm:jobs')], back()])
         await render(callback, '\n\n'.join(lines), ui.inline(rows))
@@ -338,7 +336,7 @@ async def admin_callback(callback: CallbackQuery, state: FSMContext, bot):
         await render(callback, '👁 <b>گروه‌ها</b>\n\nفقط پیام‌هایی که تلگرام از زمان اجرای این نسخه به بات تحویل می‌دهد قابل مشاهده‌اند.\nبرای دریافت همه پیام‌ها، بات را ادمین گروه کنید یا Privacy Mode را در BotFather خاموش کنید.\nآخرین ۱۰۰۰ پیام هر گروه نگه داشته می‌شود.', ui.inline([*rows, back()]))
     elif action == 'group':
         gid, offset = int(parts[2]), max(0, int(parts[3]))
-        g = next((g for g in store.groups() if g['id'] == gid), None)
+        g = store.group(gid)
         if not g:
             return
         lines = [(f'👁 <b>{escape(g["title"])}</b>\nشناسه: <code>{gid}</code>\n'
@@ -530,7 +528,7 @@ async def admin_content(message: Message, state: FSMContext, bot):
         await message.answer('پیش‌نمایش ممکن نیست؛ پیام قابل کپی دیگری بفرستید.')
         return
     jid = store.create_draft(aid, message.chat.id, message.message_id, target)
-    count = 1 if target else sum(not u['blocked'] and not u['banned'] and u['id']>0 for u in store.all_users())
+    count = 1 if target else store.deliverable_user_count()
     text = f'👁 پیش‌نمایش بالا را بررسی کنید.\nمقصد: {target if target else "همه کاربران قابل ارسال"}\nتعداد فعلی: {count}\nتا تأیید شما، برای کاربران ارسال نمی‌شود.'
     await state.clear()
     await message.answer(text, reply_markup=ui.inline([

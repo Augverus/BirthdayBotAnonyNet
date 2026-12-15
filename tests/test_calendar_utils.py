@@ -98,6 +98,17 @@ class CalendarTestCase(unittest.TestCase):
         self.assertEqual(hijri, (1448, 7, 6))
         self.assertEqual(gregorian, (2026, 12, 15))
 
+    def test_due_month_days_handles_esfand_30(self):
+        # 1402-12-29 is non-leap (2024-03-19), so Esfand 30 is due the same day.
+        with patch.object(cal, 'local_now', return_value=datetime(2024, 3, 19, 12, 0)):
+            due = cal.due_month_days({0})
+        self.assertEqual(due, [(12, 29), (12, 30)])
+
+        # 1403-12-29 is leap (2025-03-19), so Esfand 30 is due the next day, not today.
+        with patch.object(cal, 'local_now', return_value=datetime(2025, 3, 19, 12, 0)):
+            due_leap = cal.due_month_days({0})
+        self.assertEqual(due_leap, [(12, 29)])
+
 
 if __name__ == '__main__':
     unittest.main()
