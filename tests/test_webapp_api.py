@@ -155,10 +155,11 @@ class MiniAppApiTestCase(AsyncBotTestCase):
     # --- friends -----------------------------------------------------------
     async def test_add_friend_returns_created_record(self):
         response = await webapp_api.add_friend(self.request(method='POST', payload={
-            'name': '  Sara  ', 'month': 4, 'day': 16, 'notification': True}))
+            'name': '  Sara  ', 'year': 1375, 'month': 4, 'day': 16, 'notification': True}))
         self.assertEqual(response.status, 201)
         data = await payload_of(response)
         self.assertEqual(data['friend']['name'], 'Sara')
+        self.assertEqual(data['friend']['year'], 1375)
         self.assertEqual(store.friend_birthdays(7)[0]['name'], 'Sara')
 
     async def test_add_friend_rejects_bad_payload(self):

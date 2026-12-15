@@ -65,40 +65,46 @@ class UserFlowTestCase(AsyncBotTestCase):
         self.assertIsNone(await main.edited_message(self.msg('x')))
 
     # --- own birthday registration ----------------------------------------
-    async def test_register_shows_all_twelve_months(self):
+    async def test_register_starts_year_flow(self):
         message = self.msg(ui.BTN_REGISTER)
         await main.register_handler(message, self.state)
-        labels = [b.text for row in message.answers[-1]['reply_markup'].inline_keyboard for b in row]
-        self.assertEqual(len([label for label in labels if label in cal.MONTHS]), 12)
+        self.assertEqual(self.state.state, main.MyBirthdayFlow.year)
+        self.assertIn('سال تولد', message.last_answer)
 
-    async def test_months_navigation_callback(self):
+    async def test_obsolete_birthday_keyboard_shows_alert(self):
         callback = self.cb('back_to_months')
-        await main.months_handler(callback)
-        self.assertTrue(callback.message.edits)
+        await main.obsolete_birthday_keyboard(callback)
+        self.assertTrue(callback.answers[-1]['show_alert'])
 
-    async def test_month_then_day_saves_birthday(self):
+    async def test_year_month_day_flow_saves_birthday(self):
         await main.register_handler(self.msg(ui.BTN_REGISTER), self.state)
-        await main.month_handler(self.cb('month:1'))
-        await main.day_handler(self.cb('day:1:31'), self.bot)
+        await main.my_birthday_year(self.msg('1370'), self.state, self.bot)
+        self.assertEqual(self.state.state, main.MyBirthdayFlow.month)
+        await main.my_birthday_month(self.msg('1'), self.state)
+        self.assertEqual(self.state.state, main.MyBirthdayFlow.day)
+        await main.my_birthday_day(self.msg('31'), self.state, self.bot)
         registered = store.user(7)
-        self.assertEqual((registered['month'], registered['day'], registered['notification']), (1, 31, 1))
+        self.assertEqual(
+            (registered['birth_year'], registered['month'], registered['day'], registered['notification']),
+            (1370, 1, 31, 1),
+        )
 
-    async def test_month_handler_rejects_invalid_month(self):
-        callback = self.cb('month:99')
-        await main.month_handler(callback)
-        self.assertTrue(callback.answers[-1]['show_alert'])
-        self.assertFalse(callback.message.edits)
-
-    async def test_day_handler_rejects_invalid_day(self):
-        callback = self.cb('day:7:31')
-        await main.day_handler(callback, self.bot)
-        self.assertTrue(callback.answers[-1]['show_alert'])
+    async def test_my_birthday_flow_rejects_invalid_month_and_day(self):
+        await main.register_handler(self.msg(ui.BTN_REGISTER), self.state)
+        await main.my_birthday_year(self.msg('1370'), self.state, self.bot)
+        bad_month = self.msg('99')
+        await main.my_birthday_month(bad_month, self.state)
+        self.assertEqual(self.state.state, main.MyBirthdayFlow.month)
+        await main.my_birthday_month(self.msg('7'), self.state)
+        bad_day = self.msg('31')
+        await main.my_birthday_day(bad_day, self.state, self.bot)
+        self.assertEqual(self.state.state, main.MyBirthdayFlow.day)
         self.assertIsNone(store.user(7)['month'])
 
     async def test_setbirthday_command(self):
-        await main.setbirthday_command(self.msg('/setbirthday 5 10'), self.bot)
+        await main.setbirthday_command(self.msg('/setbirthday 1370 5 10'), self.bot)
         registered = store.user(7)
-        self.assertEqual((registered['month'], registered['day']), (5, 10))
+        self.assertEqual((registered['birth_year'], registered['month'], registered['day']), (1370, 5, 10))
 
     async def test_setbirthday_rejects_bad_arguments(self):
         message = self.msg('/setbirthday 13 40')
@@ -162,19 +168,22 @@ class UserFlowTestCase(AsyncBotTestCase):
         self.assertEqual(self.state.state, main.FriendBirthdayFlow.name)
 
         await main.friend_name(self.msg('Sara'), self.state)
+        self.assertEqual(self.state.state, main.FriendBirthdayFlow.year)
+
+        await main.friend_year(self.msg('1375'), self.state)
         self.assertEqual(self.state.state, main.FriendBirthdayFlow.month)
 
-        await main.friend_month(self.cb('friend:month:2'), self.state)
+        await main.friend_month(self.msg('2'), self.state)
         self.assertEqual(self.state.state, main.FriendBirthdayFlow.day)
 
-        await main.friend_day(self.cb('friend:day:2:15'), self.state)
+        await main.friend_day(self.msg('15'), self.state)
         self.assertIsNone(self.state.state)
 
         await main.friend_save(self.cb('friend:notify:1'), self.state)
         rows = store.friend_birthdays(7)
         self.assertEqual(
-            [(r['name'], r['month'], r['day'], r['notification']) for r in rows],
-            [('Sara', 2, 15, 1)],
+            [(r['name'], r['year'], r['month'], r['day'], r['notification']) for r in rows],
+            [('Sara', 1375, 2, 15, 1)],
         )
 
     async def test_friend_name_validation_and_cancel(self):
@@ -192,15 +201,16 @@ class UserFlowTestCase(AsyncBotTestCase):
     async def test_friend_flow_rejects_bad_month_and_mismatched_day(self):
         await main.friend_add_start(self.cb('friend:add'), self.state)
         await main.friend_name(self.msg('Zed'), self.state)
+        await main.friend_year(self.msg('1375'), self.state)
 
-        bad_month = self.cb('friend:month:13')
+        bad_month = self.msg('13')
         await main.friend_month(bad_month, self.state)
-        self.assertTrue(bad_month.answers[-1]['show_alert'])
+        self.assertEqual(self.state.state, main.FriendBirthdayFlow.month)
 
-        await main.friend_month(self.cb('friend:month:2'), self.state)
-        mismatch = self.cb('friend:day:3:5')
-        await main.friend_day(mismatch, self.state)
-        self.assertTrue(mismatch.answers[-1]['show_alert'])
+        await main.friend_month(self.msg('7'), self.state)
+        invalid_day = self.msg('31')
+        await main.friend_day(invalid_day, self.state)
+        self.assertEqual(self.state.state, main.FriendBirthdayFlow.day)
         self.assertEqual(store.friend_birthdays(7), [])
 
     async def test_friend_limit_message(self):
@@ -208,8 +218,9 @@ class UserFlowTestCase(AsyncBotTestCase):
             store.add_friend_birthday(7, f'friend {i}', 1, 1, True)
         await main.friend_add_start(self.cb('friend:add'), self.state)
         await main.friend_name(self.msg('Extra'), self.state)
-        await main.friend_month(self.cb('friend:month:1'), self.state)
-        await main.friend_day(self.cb('friend:day:1:1'), self.state)
+        await main.friend_year(self.msg('1375'), self.state)
+        await main.friend_month(self.msg('1'), self.state)
+        await main.friend_day(self.msg('1'), self.state)
         callback = self.cb('friend:notify:0')
         await main.friend_save(callback, self.state)
         self.assertIn('۵۰', callback.last_answer)
@@ -317,9 +328,8 @@ class UserFlowTestCase(AsyncBotTestCase):
             await main.date_converter_entry(message)
             self.assertNotIn('WEBAPP_URL', message.last_answer)
             keyboard = message.answers[-1]['reply_markup']
-            button = keyboard.keyboard[0][0]
+            button = keyboard.inline_keyboard[0][0]
             self.assertEqual(button.web_app.url, 'https://example.com/app')
-            self.assertTrue(keyboard.is_persistent is None or not keyboard.is_persistent)
         finally:
             config.WEBAPP_URL = saved
 
