@@ -7,7 +7,7 @@
     'islamic-umalqura':['محرّم','صفر','ربيع الأول','ربيع الآخر','جمادى الأولى','جمادى الآخرة','رجب','شعبان','رمضان','شوّال','ذو القعدة','ذو الحجة']
   };
   const calendarNames={persian:'شمسی',gregory:'میلادی','islamic-umalqura':'قمری ام‌القری'};
-  const numberFa=new Intl.NumberFormat('fa-IR',{useGrouping:false});
+  const numberFa=new Intl.NumberFormat('en-US',{useGrouping:false});
   const telegram=window.Telegram&&window.Telegram.WebApp;
   if(telegram){telegram.ready();telegram.expand();}
   const today=DateCalendars.todaySerial();

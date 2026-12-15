@@ -79,8 +79,8 @@
     })();
   </script>
   <script src="./api-config.js"></script>
-  <script src="./calendar.js?v=20261018-7"></script>
-  <script defer src="./app.js?v=20261027-1"></script>
+  <script src="./calendar.js?v=20261215-1"></script>
+  <script defer src="./app.js?v=20261215-1"></script>
   <style>
     :root { color-scheme: dark; --bg: #0D0A14; --fg: #F7F2FF; --muted: #B4A9C8; --card: #171321; --accent: #8B6CF6; --accent-dark: #A994FF; --accentText: #FFFFFF; --line: #392F4B; }
     * { box-sizing: border-box; }
@@ -393,7 +393,7 @@
       const apiBase = String(window.BOT_API_URL || window.location.origin).replace(/\/+$/, '');
       const initData = app && app.initData;
       const initUser = app && app.initDataUnsafe && app.initDataUnsafe.user;
-      const numberFa = new Intl.NumberFormat('fa-IR');
+      const numberFa = new Intl.NumberFormat('en-US', { useGrouping: false });
       const months = ['فروردین', 'اردیبهشت', 'خرداد', 'تیر', 'مرداد', 'شهریور', 'مهر', 'آبان', 'آذر', 'دی', 'بهمن', 'اسفند'];
       const currentSerial = DateCalendars.todaySerial();
       const currentSolarYear = DateCalendars.toCalendar('persian', currentSerial).year;
