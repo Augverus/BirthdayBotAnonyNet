@@ -219,7 +219,10 @@ async def greet(message, uid):
     welcome = store.setting('welcome', 'به خونهٔ تولدها خوش اومدی! ✨\nتاریخ تولدت رو ثبت کن و شمارش معکوس روز خاصت رو ببین.')
     text = f'{ui.emoji("birthday", "🎂")} <b>سلام {ui.safe_name(u["name"])}!</b>\n\n{configured_text("welcome", welcome, name=ui.safe_name(u["name"]))}'
     if u['month']:
-        text += f'\n\n{ui.emoji("birthday", "🎂")} تولدت: <b>{cal.birthday_text(u["month"], u["day"], u.get("birth_year"))}</b>\n{ui.emoji("until", "⏳")} <b>{cal.remaining(u["month"], u["day"])} روز</b> تا جشن تو!'
+        days = cal.remaining(u['month'], u['day'])
+        countdown = f'{ui.emoji("birthday", "🎂")} امروز تولدته؛ تولدت مبارک!' if days == 0 else (
+            f'{ui.emoji("until", "⏳")} <b>{days} روز</b> تا جشن تو!')
+        text += f'\n\n{ui.emoji("birthday", "🎂")} تولدت: <b>{cal.birthday_text(u["month"], u["day"], u.get("birth_year"))}</b>\n{countdown}'
     if uid in store.admins():
         text += '\n\n🛠 پنل مدیریت: /admin'
     await message.answer(text, parse_mode='HTML', reply_markup=ui.home(uid))
@@ -262,7 +265,8 @@ async def friends_entry(message: Message, state: FSMContext):
 @user_router.message(F.text == ui.BTN_DATE_CONVERTER)
 async def date_converter_entry(message: Message):
     if config.WEBAPP_URL:
-        text = f'{ui.emoji("since", "📅")} <b>مبدل تاریخ</b>\n\nتقویم شمسی و میلادی را به‌سادگی به هم تبدیل کن.'
+        text = (f'{ui.emoji("since", "📅")} <b>مبدل تاریخ و مینی‌اپ</b>\n\n'
+                'تقویم شمسی، میلادی و قمری را تبدیل کن و تولد خودت و عزیزانت را مدیریت کن.')
     else:
         text = ('🗓 <b>مبدل تاریخ شمسی و میلادی</b>\n\n'
                 'برای فعال شدن مینی‌اپ، نشانی HTTPS آن را در <code>WEBAPP_URL</code> فایل .env قرار بده.')
@@ -558,18 +562,21 @@ async def friend_delete(callback: CallbackQuery):
 
 @user_router.message(Command('help'))
 async def help_handler(message: Message):
-    await message.answer('''🎂 تولدت را با سال، ماه و روز ثبت کن و روزهای مانده تا آن را ببین.
-👥 در بخش تولد عزیزان، تولد خانواده و دوستانت را ذخیره کن.
-🗓 مبدل تاریخ، تقویم شمسی و میلادی را تبدیل می‌کند.
-🔔 یادآوری تولد در روز تولد و ۱۰، ۷ و ۳ روز مانده فعال می‌شود.
+    reminder_time = store.setting('reminder_time', f'{config.REMINDER_HOUR:02}:{config.REMINDER_MINUTE:02}')
+    text = (f'''🎂 تولدت را با سال، ماه و روز ثبت کن و روزهای مانده یا گذشته را ببین.
+👥 در بخش تولد عزیزان، تا ۵۰ تولد از خانواده و دوستانت را ذخیره کن.
+🗓 مبدل تاریخ در مینی‌اپ، تقویم شمسی، میلادی و قمری را تبدیل و تولدها را مدیریت می‌کند.
+🔔 یادآوری تولد خودت و عزیزانت در روز تولد و ۱۰، ۷ و ۳ روز مانده (ساعت {reminder_time}) ارسال می‌شود.
 
 /mybirthday — شمارش معکوس تولد خودت
 /setbirthday سال ماه روز — ثبت تاریخ شمسی با عدد فارسی، عربی یا انگلیسی
 /deletebirthday — حذف تولد خودت
 /friends — دیدن تولدهای عزیزان و روشن/خاموش کردن یادآوری کلی یا هر نفر
 /id — شناسه عددی
-/cancel — لغو عملیات
-/admin — پنل مدیران''')
+/cancel — لغو عملیات''')
+    if message.from_user.id in store.admins():
+        text += '\n/admin — پنل مدیران'
+    await message.answer(text)
 
 
 @user_router.message(Command('cancel'))
@@ -711,14 +718,14 @@ async def save_birthday(message, uid, year, month, day, bot, notification=1):
         await bot.send_message(uid, text, parse_mode='HTML', reply_markup=ui.home(uid))
     else:
         await message.answer(text, parse_mode='HTML', reply_markup=ui.home(uid))
-    await notify_admin(bot, f'🎂 تولد ثبت شد.\nشناسه: <code>{uid}</code>\n{cal.birthday_text(month, day)}', uid)
+    await notify_admin(bot, f'🎂 تولد ثبت شد.\nشناسه: <code>{uid}</code>\n{cal.birthday_text(month, day, year)}', uid)
 
 
 @user_router.callback_query(F.data.in_({'set_birthday', 'back_to_months'}))
 @user_router.callback_query(F.data.startswith('month:'))
 @user_router.callback_query(F.data.startswith('day:'))
 async def obsolete_birthday_keyboard(callback: CallbackQuery):
-    await callback.answer('برای ثبت تاریخ، دکمهٔ ثبت تولد را دوباره بزن و سال، ماه و روز را با عدد وارد کن.', show_alert=True)
+    await callback.answer('برای ثبت یا ویرایش تاریخ، دکمهٔ مربوط را از منوی پایین بزن و سال، ماه و روز را با عدد وارد کن.', show_alert=True)
 
 
 @user_router.callback_query(F.data == 'user:home')
@@ -772,7 +779,7 @@ async def birthday_handler(message: Message):
 
 @user_router.message(Command('deletebirthday'))
 async def deletebirthday_handler(message: Message):
-    await message.answer('تاریخ تولد و اعلان‌هایت حذف شود؟', reply_markup=ui.inline([
+    await message.answer('تاریخ تولد خودت و یادآوری آن حذف شود؟ (تولد عزیزان حفظ می‌شود)', reply_markup=ui.inline([
         [ui.button('🗑 حذف تولد', 'user:delete', 'danger')], [ui.button('↩️ انصراف', 'user:home')]]))
 
 

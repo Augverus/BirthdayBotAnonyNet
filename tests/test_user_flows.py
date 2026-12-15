@@ -50,6 +50,12 @@ class UserFlowTestCase(AsyncBotTestCase):
         help_message = self.msg('/help')
         await main.help_handler(help_message)
         self.assertIn('/mybirthday', help_message.last_answer)
+        self.assertNotIn('/admin', help_message.last_answer)
+
+        store.track_user(user(1001, 'Boss'), 'k2', 'message')
+        admin_help = self.msg('/help', uid=1001)
+        await main.help_handler(admin_help)
+        self.assertIn('/admin', admin_help.last_answer)
 
         self.state.data = {'a': 1}
         cancel = self.msg('/cancel')

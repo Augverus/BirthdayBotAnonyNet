@@ -405,7 +405,7 @@ class AdminPanelTestCase(AsyncBotTestCase):
 
     async def test_errors_page_and_clear(self):
         empty = await self.call('adm:errors')
-        self.assertIn('No recorded errors', empty.message.last_edit)
+        self.assertIn('خطایی ثبت نشده', empty.message.last_edit)
 
         store.record_error('worker', 'boom')
         populated = await self.call('adm:errors')
@@ -413,7 +413,7 @@ class AdminPanelTestCase(AsyncBotTestCase):
 
         await self.call('adm:errors_clear')
         confirmed = await self.call('adm:errors_clear_confirm')
-        self.assertIn('Cleared 1', confirmed.message.last_edit)
+        self.assertIn('1 خطا پاک شد', confirmed.message.last_edit)
         self.assertEqual(store.recent_errors(), [])
 
     async def test_audit_page(self):

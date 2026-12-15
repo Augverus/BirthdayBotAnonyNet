@@ -47,7 +47,7 @@ def dashboard():
         [ui.button('👁 گروه‌ها و پیام‌ها', 'adm:groups:0'), ui.button('⚙️ تنظیمات', 'adm:settings')],
         [ui.button('🛡 مدیران', 'adm:admins'), ui.button('📁 خروجی کاربران', 'adm:export')],
         [ui.button('📋 گزارش مدیریت', 'adm:audit')],
-        [admin_button('Recent errors', 'adm:errors', 'primary')],
+        [admin_button('⚠️ خطاهای اخیر', 'adm:errors', 'primary')],
     ])
 
 
@@ -97,10 +97,11 @@ def stats_text():
 
 
 def user_text(u):
-    birthday = cal.birthday_text(u['month'], u['day']) if u['month'] else 'ثبت نشده'
+    birthday = cal.birthday_text(u['month'], u['day'], u.get('birth_year')) if u['month'] else 'ثبت نشده'
     return (f'👤 <b>{ui.safe_name(u["name"])}</b>\n'
             f'شناسه: <code>{u["id"]}</code>\nنام کاربری: {escape(u["username"] or "ندارد")}\n'
-            f'🎂 تولد: {birthday}\n🔔 اعلان: {"فعال" if u["notification"] else "خاموش"}\n'
+            f'🎂 تولد: {birthday}\n🔔 اعلان خودکار: {"فعال" if u["notification"] else "خاموش"}\n'
+            f'👥 یادآوری عزیزان: {"فعال" if u.get("friend_notifications", 1) else "خاموش"}\n'
             f'بلاک تلگرام: {"بله" if u["blocked"] else "خیر"}\n'
             f'مسدود در ربات: {"بله" if u["banned"] else "خیر"}\n'
             f'اولین ورود (UTC): {escape(u["first_seen"] or "نامعلوم؛ انتقال از نسخه قبل")}\n'
@@ -109,17 +110,17 @@ def user_text(u):
 
 def error_page():
     records = store.recent_errors(8)
-    lines = ['<b>Recent errors</b>']
+    lines = ['⚠️ <b>خطاهای اخیر</b>']
     if not records:
-        lines.append('\nNo recorded errors.')
+        lines.append('\nخطایی ثبت نشده است.')
     else:
         for error in records:
             lines.append(
                 f'\n<code>{escape(error["created_at"][:19])}</code> | '
                 f'<b>{escape(error["source"])}</b>\n{escape(error["detail"][:220])}')
     keyboard = admin_keyboard([
-        [admin_button('Refresh', 'adm:errors', 'primary')],
-        [admin_button('Clear', 'adm:errors_clear', 'danger')],
+        [admin_button('🔄 تازه‌سازی', 'adm:errors', 'primary')],
+        [admin_button('🗑 پاک کردن', 'adm:errors_clear', 'danger')],
         back(),
     ])
     return '\n'.join(lines), keyboard
@@ -388,15 +389,15 @@ async def admin_callback(callback: CallbackQuery, state: FSMContext, bot):
         text, keyboard = error_page()
         await render(callback, text, keyboard)
     elif action == 'errors_clear':
-        await render(callback, 'Clear the recent error history?', admin_keyboard([
-            [admin_button('Confirm clear', 'adm:errors_clear_confirm', 'danger')],
-            [admin_button('Cancel', 'adm:errors', 'primary')],
+        await render(callback, 'تاریخچهٔ خطاهای اخیر پاک شود؟', admin_keyboard([
+            [admin_button('✅ تأیید پاک‌سازی', 'adm:errors_clear_confirm', 'danger')],
+            [admin_button('↩️ انصراف', 'adm:errors', 'primary')],
         ]))
     elif action == 'errors_clear_confirm':
         removed = store.clear_errors()
         store.audit(aid, 'clear_errors', removed)
-        await render(callback, f'Cleared {removed} error records.', admin_keyboard([
-            [admin_button('Recent errors', 'adm:errors', 'primary')],
+        await render(callback, f'✅ {removed} خطا پاک شد.', admin_keyboard([
+            [admin_button('⚠️ خطاهای اخیر', 'adm:errors', 'primary')],
             back(),
         ]))
     elif action == 'audit':
